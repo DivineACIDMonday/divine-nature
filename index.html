@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Naturschutz Karte</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IM+Fell+English:ital@0;1&family=Cormorant+Garamond:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<style>
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+:root {
+  --ink: #1a1410;
+  --parchment: #f2ead8;
+  --forest: #3d5a3e;
+  --stand-color: #7a3b1e;
+  --paper-shadow: 2px 3px 8px rgba(26,20,16,0.22);
+}
+html, body { height: 100%; background: var(--parchment); font-family: 'Cormorant Garamond', Georgia, serif; color: var(--ink); overflow: hidden; }
+#map { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 1; }
+
+/* file:// warning overlay */
+#file-warning {
+  display: none;
+  position: fixed; inset: 0; z-index: 9999;
+  background: rgba(242,234,216,0.97);
+  flex-direction: column; align-items: center; justify-content: center;
+  gap: 18px; padding: 40px; text-align: center;
+}
+#file-warning h2 { font-family: 'IM Fell English', Georgia, serif; font-size: 22px; font-weight: normal; }
+#file-warning p  { font-size: 14px; line-height: 1.8; max-width: 480px; opacity: 0.8; }
+#file-warning code {
+  display: block; background: var(--ink); color: var(--parchment);
+  padding: 10px 18px; font-family: monospace; font-size: 13px;
+  letter-spacing: 0.05em; margin: 4px 0;
+}
+#file-warning .sub { font-size: 12px; opacity: 0.6; }
+
+#compass {
+  position: fixed; top: 18px; right: 18px;
+  width: 82px; height: 82px; z-index: 1000;
+  filter: drop-shadow(var(--paper-shadow));
+}
+#locate-btn {
+  position: fixed; bottom: 32px; left: 50%; transform: translateX(-50%);
+  z-index: 1000;
+  background: var(--ink); color: var(--parchment);
+  font-family: 'IM Fell English', Georgia, serif;
+  font-size: 13px; letter-spacing: 0.2em; text-transform: uppercase;
+  border: none; padding: 13px 36px; cursor: pointer;
+  box-shadow: var(--paper-shadow);
+  transition: background 0.2s, transform 0.1s;
+  white-space: nowrap;
+}
+#locate-btn:hover { background: #2e2620; }
+#locate-btn:active { transform: translateX(-50%) scale(0.97); }
+#locate-btn.loading { background: var(--forest); pointer-events: none; }
+
+#legend {
+  position: fixed; bottom: 32px; left: 18px; z-index: 1000;
+  background: rgba(242,234,216,0.95);
+  border: 1px solid rgba(26,20,16,0.22);
+  padding: 10px 14px; box-shadow: var(--paper-shadow);
+  font-size: 11px; line-height: 2.1; letter-spacing: 0.04em;
+}
+.leg-row { display: flex; align-items: center; gap: 8px; }
+.swatch { width: 18px; height: 11px; border: 1.5px solid; flex-shrink: 0; }
+.swatch.reserve  { background: rgba(90,124,91,0.25); border-color: rgba(61,90,62,0.7); border-style: dashed; }
+.swatch.national { background: rgba(44,80,44,0.30); border-color: rgba(30,60,30,0.85); }
+.swatch.stand    { background: var(--stand-color); border-color: var(--stand-color); border-radius: 50%; width: 10px; height: 10px; }
+
+#status {
+  position: fixed; top: 18px; left: 50%; transform: translateX(-50%);
+  z-index: 1000;
+  background: rgba(242,234,216,0.95);
+  border: 1px solid rgba(26,20,16,0.2);
+  padding: 6px 16px; font-size: 11px; letter-spacing: 0.08em;
+  box-shadow: var(--paper-shadow); pointer-events: none;
+  opacity: 0; transition: opacity 0.3s; white-space: nowrap;
+}
+#status.visible { opacity: 1; }
+
+#loading-bar {
+  position: fixed; top: 0; left: 0; right: 0; height: 3px;
+  background: var(--forest);
+  transform: scaleX(0); transform-origin: left;
+  transition: transform 0.5s ease; z-index: 2000;
+}
+#loading-bar.active { transform: scaleX(0.65); }
+#loading-bar.done   { transform: scaleX(1); transition: transform 0.2s; }
+
+.leaflet-tooltip {
+  background: var(--parchment) !important; border: 1px solid var(--ink) !important;
+  border-radius: 0 !important; font-family: 'Cormorant Garamond', Georgia, serif !important;
+  font-size: 13px !important; color: var(--ink) !important;
+  box-shadow: var(--paper-shadow) !important; padding: 5px 10px !important;
+}
+.leaflet-control-attribution { font-family: 'Cormorant Garamond', serif !important; font-size: 10px !important; background: rgba(242,234,216,0.85) !important; }
+.leaflet-control-zoom a { background: rgba(242,234,216,0.95) !important; color: var(--ink) !important; border-color: rgba(26,20,16,0.25) !important; }
+</style>
+</head>
+<body>
+
+<!-- file:// blocker -->
+<div id="file-warning">
+  <h2>Öffne die Datei über einen lokalen Server</h2>
+  <p>Browser blockieren GPS und externe APIs wenn eine HTML-Datei direkt per <strong>file://</strong> geöffnet wird. Lösung — öffne ein Terminal im Ordner der Datei und tippe:</p>
+  <code>python -m http.server 8000</code>
+  <p>Dann im Browser öffnen:</p>
+  <code>http://localhost:8000/naturschutz-karte.html</code>
+  <p class="sub">Python 3 ist auf den meisten Systemen vorinstalliert. Einmal starten, dann funktioniert alles.</p>
+</div>
+
+<div id="loading-bar"></div>
+<div id="map"></div>
+<div id="status"></div>
+
+<svg id="compass" viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
+  <circle cx="50" cy="50" r="46" fill="rgba(242,234,216,0.94)" stroke="#1a1410" stroke-width="1.5"/>
+  <circle cx="50" cy="50" r="40" fill="none" stroke="#1a1410" stroke-width="0.4" stroke-dasharray="2,5"/>
+  <text x="50" y="16"  text-anchor="middle" font-family="'IM Fell English',Georgia,serif" font-size="12" fill="#1a1410" font-weight="bold">N</text>
+  <text x="50" y="91"  text-anchor="middle" font-family="'IM Fell English',Georgia,serif" font-size="10" fill="#1a1410">S</text>
+  <text x="89" y="54"  text-anchor="middle" font-family="'IM Fell English',Georgia,serif" font-size="10" fill="#1a1410">O</text>
+  <text x="11" y="54"  text-anchor="middle" font-family="'IM Fell English',Georgia,serif" font-size="10" fill="#1a1410">W</text>
+  <polygon points="50,22 46.5,50 50,57 53.5,50" fill="#8b1a1a"/>
+  <polygon points="50,78 46.5,50 50,57 53.5,50" fill="#1a1410"/>
+  <circle cx="50" cy="50" r="3.5" fill="#1a1410"/>
+  <circle cx="50" cy="50" r="1.5" fill="rgba(242,234,216,0.9)"/>
+</svg>
+
+<div id="legend">
+  <div class="leg-row"><div class="swatch reserve"></div> Naturschutzgebiet</div>
+  <div class="leg-row"><div class="swatch national"></div> Nationalpark / Biosphäre</div>
+  <div class="leg-row"><div class="swatch stand"></div> Hochstand</div>
+</div>
+
+<button id="locate-btn">⊕ Standort bestimmen</button>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+
+// ── block file:// entirely ──
+if (location.protocol === 'file:') {
+  document.getElementById('file-warning').style.display = 'flex';
+  throw new Error('file:// not supported');
+}
+
+// ── map ──
+const map = L.map('map', { center: [51.1657, 10.4515], zoom: 8, zoomControl: true });
+L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+  attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> © <a href="https://carto.com/">CARTO</a>',
+  subdomains: 'abcd', maxZoom: 19,
+}).addTo(map);
+
+const protectedLayer = L.layerGroup().addTo(map);
+const standsLayer    = L.layerGroup().addTo(map);
+let   userMarker     = null;
+
+// ── ui ──
+const loadingBar = document.getElementById('loading-bar');
+const statusEl   = document.getElementById('status');
+let   statusTimer = null;
+
+function showStatus(msg, duration) {
+  statusEl.textContent = msg;
+  statusEl.classList.add('visible');
+  clearTimeout(statusTimer);
+  if (duration > 0) statusTimer = setTimeout(() => statusEl.classList.remove('visible'), duration);
+}
+function barStart() { loadingBar.classList.remove('done'); loadingBar.classList.add('active'); }
+function barDone()  { loadingBar.classList.add('done'); setTimeout(() => loadingBar.classList.remove('active','done'), 500); }
+
+// ── Overpass — try multiple endpoints, first that works wins ──
+const OVERPASS_ENDPOINTS = [
+  'https://overpass-api.de/api/interpreter',
+  'https://overpass.kumi.systems/api/interpreter',
+  'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
+];
+
+async function overpassFetch(query) {
+  for (const url of OVERPASS_ENDPOINTS) {
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: 'data=' + encodeURIComponent(query),
+      });
+      if (!res.ok) continue;
+      const data = await res.json();
+      if (data && data.elements) return data;
+    } catch(e) {
+      console.warn('Endpoint failed:', url, e.message);
+    }
+  }
+  throw new Error('Alle Overpass-Endpunkte nicht erreichbar');
+}
+
+// ── viewport fetch ──
+let fetchTimer  = null;
+let lastBboxKey = '';
+let fetching    = false;
+
+function scheduleFetch() {
+  clearTimeout(fetchTimer);
+  fetchTimer = setTimeout(fetchViewport, 700);
+}
+
+async function fetchViewport() {
+  if (fetching) return;
+  const z = map.getZoom();
+  if (z < 9) {
+    showStatus('Zoom in (Stufe 9+) um Daten zu laden', 0);
+    return;
+  }
+  statusEl.classList.remove('visible');
+
+  const b = map.getBounds();
+  const s = b.getSouth().toFixed(4), w = b.getWest().toFixed(4);
+  const n = b.getNorth().toFixed(4), e = b.getEast().toFixed(4);
+  const key = `${s},${w},${n},${e}`;
+  if (key === lastBboxKey) return;
+  lastBboxKey = key;
+
+  fetching = true;
+  barStart();
+  showStatus('Lade Naturschutzdaten…', 0);
+
+  const bbox = `${s},${w},${n},${e}`;
+  const query = `[out:json][timeout:30];(
+    relation["boundary"="protected_area"](${bbox});
+    relation["leisure"="nature_reserve"](${bbox});
+    relation["boundary"="national_park"](${bbox});
+    way["leisure"="nature_reserve"](${bbox});
+    way["boundary"="protected_area"](${bbox});
+    node["man_made"="hunting_stand"](${bbox});
+  );out geom qt;`;
+
+  try {
+    const data = await overpassFetch(query);
+    renderElements(data.elements || []);
+    const count = data.elements?.length ?? 0;
+    showStatus(count + ' Objekte geladen', 2500);
+  } catch(e) {
+    console.error(e);
+    showStatus('Ladefehler — bitte erneut versuchen', 4000);
+  }
+
+  barDone();
+  fetching = false;
+}
+
+// ── icons ──
+const standIcon = L.divIcon({
+  className: '',
+  iconSize: [16, 22], iconAnchor: [8, 22],
+  html: `<svg width="16" height="22" viewBox="0 0 16 22" xmlns="http://www.w3.org/2000/svg">
+    <polygon points="3,7 8,1 13,7" fill="#5c2a10"/>
+    <rect x="4" y="7" width="8" height="5" fill="#9b4e28"/>
+    <rect x="6" y="8" width="2.5" height="2.5" fill="rgba(242,234,216,0.75)"/>
+    <rect x="2" y="12" width="12" height="2.5" fill="#7a3b1e"/>
+    <line x1="4" y1="14.5" x2="1.5" y2="22" stroke="#7a3b1e" stroke-width="1.8" stroke-linecap="round"/>
+    <line x1="12" y1="14.5" x2="14.5" y2="22" stroke="#7a3b1e" stroke-width="1.8" stroke-linecap="round"/>
+  </svg>`
+});
+
+// ── render ──
+function renderElements(elements) {
+  protectedLayer.clearLayers();
+  standsLayer.clearLayers();
+
+  elements.forEach(el => {
+    const tags = el.tags || {};
+    const name = tags.name || tags['name:de'] || '';
+
+    if (tags.man_made === 'hunting_stand') {
+      if (el.type === 'node' && el.lat != null) {
+        L.marker([el.lat, el.lon], { icon: standIcon })
+          .bindTooltip('Hochstand' + (name ? ': ' + name : ''), { direction: 'top', offset: [0, -20] })
+          .addTo(standsLayer);
+      }
+      return;
+    }
+
+    const isNational =
+      tags.boundary === 'national_park' ||
+      (tags.protect_class && parseInt(tags.protect_class) <= 3);
+
+    const style = isNational ? {
+      color: 'rgba(30,65,30,0.85)', weight: 2.5,
+      fillColor: 'rgba(44,80,44,0.28)', fillOpacity: 1, dashArray: null,
+    } : {
+      color: 'rgba(61,90,62,0.7)', weight: 1.5,
+      fillColor: 'rgba(90,124,91,0.22)', fillOpacity: 1, dashArray: '6,4',
+    };
+
+    const tip = name || (isNational ? 'Nationalpark / Biosphäre' : 'Naturschutzgebiet');
+
+    function addPoly(coords) {
+      if (!coords || coords.length < 3) return;
+      L.polygon(coords, style)
+        .bindTooltip(tip, { sticky: true })
+        .addTo(protectedLayer);
+    }
+
+    if (el.type === 'way' && el.geometry) {
+      addPoly(el.geometry.map(p => [p.lat, p.lon]));
+    }
+    if (el.type === 'relation' && el.members) {
+      el.members.forEach(m => {
+        if (m.type === 'way' && m.geometry && m.role !== 'inner') {
+          addPoly(m.geometry.map(p => [p.lat, p.lon]));
+        }
+      });
+    }
+  });
+}
+
+// ── locate ──
+const btn = document.getElementById('locate-btn');
+btn.addEventListener('click', () => {
+  if (!navigator.geolocation) {
+    showStatus('GPS nicht verfügbar in diesem Browser', 4000);
+    return;
+  }
+  btn.classList.add('loading');
+  btn.textContent = '…';
+
+  navigator.geolocation.getCurrentPosition(pos => {
+    const { latitude: lat, longitude: lng, accuracy } = pos.coords;
+    if (userMarker) map.removeLayer(userMarker);
+
+    const locIcon = L.divIcon({
+      className: '',
+      iconSize: [24, 24], iconAnchor: [12, 12],
+      html: `<svg width="24" height="24" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+        <circle cx="12" cy="12" r="11" fill="rgba(242,234,216,0.92)" stroke="#1a1410" stroke-width="1.5"/>
+        <circle cx="12" cy="12" r="5.5" fill="#1a1410"/>
+        <circle cx="12" cy="12" r="2" fill="rgba(242,234,216,0.9)"/>
+      </svg>`
+    });
+
+    userMarker = L.marker([lat, lng], { icon: locIcon, zIndexOffset: 2000 })
+      .addTo(map)
+      .bindTooltip(`Ihr Standort · ±${Math.round(accuracy)} m`, { direction: 'top', offset: [0, -10] });
+
+    map.flyTo([lat, lng], 13, { duration: 1.6, easeLinearity: 0.25 });
+
+    btn.classList.remove('loading');
+    btn.textContent = '⊕ Standort bestimmen';
+  }, err => {
+    btn.classList.remove('loading');
+    btn.textContent = '⊕ Standort bestimmen';
+    const msgs = {
+      1: 'GPS-Zugriff verweigert — bitte im Browser erlauben.',
+      2: 'Standort nicht verfügbar.',
+      3: 'GPS-Zeitüberschreitung.',
+    };
+    showStatus(msgs[err.code] || 'GPS-Fehler.', 5000);
+  }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+});
+
+// ── init ──
+map.on('moveend zoomend', scheduleFetch);
+scheduleFetch();
+
+</script>
+</body>
+</html>
